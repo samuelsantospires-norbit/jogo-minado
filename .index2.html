@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Campo Minado Filosófico - Poderes Arrastáveis</title>
+<style>
+  body { background: #530202; color: #cad3f5; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; margin: 15px; }
+  .layout { display: flex; gap: 20px; align-items: flex-start; }
+  #board { display: grid; grid-template-columns: repeat(10, 38px); gap: 3px; background: #24273a; padding: 10px; border-radius: 10px; box-shadow: 0 6px 20px rgba(0,0,0,0.5); }
+  .c { width: 38px; height: 38px; background: #034406; display: flex; align-items: center; justify-content: center; font-weight: bold; cursor: pointer; border-radius: 5px; user-select: none; transition: 0.1s; }
+  .c.open { background: #cad3f5; color: #8a0202; cursor: default; }
+  .c.mine { background: #ed8796; } .c.flag { background: #0c0502; }
+  .c.drag-over { outline: 3px dashed #8aadf4; background: #5b6078; transform: scale(1.08); }
+  .side { background: #24273a; padding: 15px; border-radius: 10px; width: 175px; text-align: center; display: flex; flex-direction: column; gap: 12px; }
+  .val { font-size: 1.7rem; font-weight: bold; color: #b32d05; }
+  
+  /* Área dos Ícones dos Poderes */
+  .powers { margin-top: 15px; background: #24273a; padding: 12px 25px; border-radius: 10px; display: flex; gap: 20px; align-items: center; }
+  .power-icon { background: #363a4f; border: 2px solid #8aadf4; padding: 10px 18px; border-radius: 10px; text-align: center; cursor: grab; user-select: none; transition: 0.2s; min-width: 135px; }
+  .power-icon:hover:not(.disabled) { background: #494d64; transform: translateY(-2px); }
+  .power-icon:active:not(.disabled) { cursor: grabbing; }
+  .power-icon .emoji { font-size: 2rem; display: block; margin-bottom: 4px; }
+  .power-icon .title { font-size: 0.85rem; font-weight: bold; color: #fff; }
+  .power-icon .uses { font-size: 0.75rem; color: #05c4e6; margin-top: 2px; }
+  .power-icon.disabled { opacity: 0.35; cursor: not-allowed; border-color: #5b6078; }
+
+  button { background: #ff0000; color: #181825; border: none; padding: 10px; border-radius: 6px; font-weight: bold; cursor: pointer; }
+  .modal { position: fixed; inset: 0; background: rgba(0,0,0,0.8); display: none; align-items: center; justify-content: center; z-index: 10; }
+  .box { background: #24273a; padding: 22px; border-radius: 10px; max-width: 420px; text-align: center; border: 2px solid #eed49f; }
+  .opts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 15px; }
+</style>
+</head>
+<body>
+  <h2 style="color:#000000;margin:0 0 15px">🏛️ Campo Minado Filosófico</h2>
+  <div class="layout">
+    <div id="board"></div>
+    <div class="side">
+      <div>SCORE<div class="val" id="score">0</div></div>
+      <div>MINAS<div class="val" id="mines">18</div></div>
+      <button onclick="init()">🔄 Novo Jogo</button>
+    </div>
+  </div>
+  <div id="msg" style="margin-top:12px;font-weight:bold;min-height:22px">Clique no quadrado ou arraste um ícone de poder até o tabuleiro!</div>
+  
+  <!-- Ícones Arrastáveis na Tela -->
+  <div class="powers">
+    <div id="p-area" class="power-icon" draggable="true" title="Arraste até um quadrado fechado">
+      <span class="emoji">💥</span>
+      <div class="title">Abrir 7 Casas</div>
+      <div class="uses">Restam: <span id="u-area">5</span>/5</div>
+    </div>
+    <div id="p-rew" class="power-icon disabled" draggable="true" onclick="rewind()" title="Arraste para o tabuleiro após explodir">
+      <span class="emoji">⏪</span>
+      <div class="title">Voltar Tempo</div>
+      <div class="uses">Restam: <span id="u-rew">3</span>/3</div>
+    </div>
+  </div>
+
+  <div class="modal" id="modal"><div class="box"><div id="q-txt" style="font-style:italic;font-size:1.1rem"></div><div class="opts" id="opts"></div></div></div>
+
+  <script>
+    const quotes = [["O homem é por natureza um animal político.","Aristóteles"],["Só sei que nada sei.","Sócrates"],["Os fins justificam os meios.","Maquiavel"],["Não tenho medo de um exército de leões liderado por uma ovelha.","Alexandre, o Grande"],["Penso, logo existo.","Descartes"],["Aquilo que não me mata, me fortalece.","Nietzsche"],["O homem é o lobo do próprio homem.","Thomas Hobbes"],["A dúvida é o princípio da sabedoria.","Aristóteles"],["Conhece-te a ti mesmo.","Sócrates"],["É melhor ser temido do que amado.","Maquiavel"]];
+    const authors = [...new Set(quotes.map(x => x))];
+    let b = [], score = 0, over = false, uArea = 5, uRew = 3, snap = null, target = null, usingArea = false;
+
+    const pArea = document.getElementById('p-area'), pRew = document.getElementById('p-rew');
+    pArea.ondragstart = e => { if (over || uArea <= 0) return e.preventDefault(); e.dataTransfer.setData('power', 'area'); };
+    pRew.ondragstart = e => { if (!over || uRew <= 0 || !snap) return e.preventDefault(); e.dataTransfer.setData('power', 'rewind'); };
+
+    function init() {
+      b = Array.from({length: 100}, (_, i) => ({i, m: false, o: false, f: false, n: 0}));
+      score = 0; over = false; uArea = 5; uRew = 3; snap = null; usingArea = false;
+      for (let p = 0; p < 18;) { let r = Math.floor(Math.random()*100); if (!b[r].m) { b[r].m = true; p++; } }
+      b.forEach(c => c.n = viz(c.i).filter(v => b[v].m).length);
+      document.getElementById('msg').innerText = "Clique ou arraste 💥 até um quadrado!"; render();
+    }
+    function viz(i) {
+      let x = i % 10, y = Math.floor(i / 10), r = [];
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx||dy) && x+dx>=0 && x+dx<10 && y+dy>=0 && y+dy<10) r.push((y+dy)*10+x+dx);
+      return r;
+    }
+    function play(i, power) {
+      if (over || b[i].o || b[i].f) return;
+      snap = { b: JSON.parse(JSON.stringify(b)), score };
+      if (b[i].m) return boom("💥 BOOM! Você acertou uma mina! Arraste ⏪ para voltar.");
+      target = i; usingArea = power;
+      const [q, a] = quotes[Math.floor(Math.random() * quotes.length)];
+      document.getElementById('q-txt').innerText = `${power ? '[💥 PODER 7 CASAS] ' : ''}Quem disse: "${q}"`;
+      let ops = [a]; while (ops.length < 4) { let r = authors[Math.floor(Math.random()*authors.length)]; if (!ops.includes(r)) ops.push(r); }
+      document.getElementById('opts').innerHTML = ops.sort(()=>Math.random()-0.5).map(o => `<button onclick="ans('${o}','${a}')">${o}</button>`).join('');
+      document.getElementById('modal').style.display = 'flex';
+    }
+    function ans(sel, right) {
+      document.getElementById('modal').style.display = 'none';
+      if (sel !== right) return boom(`💥 ERROU! Era ${right}. Arraste ⏪ para voltar!`);
+      if (usingArea) { uArea--; let q = openCell(target); viz(target).filter(v=>!b[v].m&&!b[v].o).slice(0,7).forEach(v=>q+=openCell(v)); score += q*15; document.getElementById('msg').innerText = `💥 Explosão de Sabedoria! +${q*15} pts`; }
+      else { let q = openCell(target); score += q*10; document.getElementById('msg').innerText = `✅ Correto! +${q*10} pts`; }
+      if (!b.filter(c=>!c.m&&!c.o).length) { over = true; score += 500; document.getElementById('msg').innerText = "🏆 VITÓRIA! +500 bônus!"; }
+      render();
+    }
+    function openCell(i) {
+      if (b[i].o || b[i].m) return 0; b[i].o = true; b[i].f = false; let t = 1;
+      if (!b[i].n) viz(i).forEach(v => t += openCell(v)); return t;
+    }
+    function boom(txt) { over = true; b.forEach(c => { if (c.m) c.o = true; }); document.getElementById('msg').innerText = txt; render(); }
+    function rewind() { if (!over || uRew <= 0 || !snap) return; uRew--; b = snap.b; score = snap.score; over = false; snap = null; document.getElementById('msg').innerText = "⏪ Tempo revertido com sucesso!"; render(); }
+    function render() {
+      const bd = document.getElementById('board'); bd.innerHTML = '';
+      b.forEach(c => {
+        const d = document.createElement('div'); d.className = 'c' + (c.o ? ' open' + (c.m ? ' mine' : '') : (c.f ? ' flag' : ''));
+        d.innerText = c.o ? (c.m ? '💣' : (c.n || '')) : (c.f ? '🚩' : '');
+        d.onclick = () => play(c.i, false); d.oncontextmenu = e => { e.preventDefault(); if (!over && !c.o) { c.f = !c.f; render(); } };
+        d.ondragover = e => { if ((!over && !c.o) || (over && uRew > 0 && snap)) { e.preventDefault(); d.classList.add('drag-over'); } };
+        d.ondragleave = () => d.classList.remove('drag-over');
+        d.ondrop = e => {
+          e.preventDefault(); d.classList.remove('drag-over');
+          const p = e.dataTransfer.getData('power');
+          if (p === 'area') play(c.i, true);
+          if (p === 'rewind') rewind();
+        };
+        bd.appendChild(d);
+      });
+      document.getElementById('score').innerText = score; document.getElementById('mines').innerText = 18 - b.filter(c=>c.f).length;
+      document.getElementById('u-area').innerText = uArea; pArea.classList.toggle('disabled', over || uArea <= 0);
+      document.getElementById('u-rew').innerText = uRew; pRew.classList.toggle('disabled', !(over && uRew > 0 && snap));
+    }
+    init();
+  </script>
+</body>
+</html>
